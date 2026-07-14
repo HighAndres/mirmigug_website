@@ -6,7 +6,9 @@
   <title>Cotizador de Ventas | Mirmibug</title>
   <meta name="robots" content="noindex, nofollow" />
   <link rel="icon" type="image/png" href="img/mirmibug-logo-green_sfondo.png" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;900&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/cotizador-ventas.css" />
 </head>
 <body>
@@ -49,15 +51,18 @@
           <span class="cv-status-text">SISTEMA ACTIVO</span>
         </div>
         <div class="cv-header-right">
-          <span id="userBadge" class="cv-user-badge" style="display:none"></span>
+          <span id="userBadge" class="cv-user-badge"></span>
           <span id="currentDate" class="cv-date"></span>
           <button onclick="openHistorialModal()" class="cv-hist-btn">📋 HISTORIAL</button>
           <button onclick="triggerPrint()" class="cv-print-btn">⎙ PDF</button>
-          <button id="adminBtn" onclick="openAdminPanel()" class="cv-admin-btn" style="display:none">⚙ ADMIN</button>
-          <button id="logoutBtn" onclick="logout()" class="cv-logout-btn" style="display:none">⏻ SALIR</button>
+          <button id="adminBtn" onclick="openAdminPanel()" class="cv-admin-btn">⚙ ADMIN</button>
+          <button id="logoutBtn" onclick="logout()" class="cv-logout-btn">⏻ SALIR</button>
         </div>
       </div>
     </header>
+
+    <!-- BANNER DE EDICIÓN (visible solo al editar una cotización existente) -->
+    <div id="editBanner" class="cv-edit-banner" style="display:none"></div>
 
     <!-- MAIN -->
     <main class="cv-main">
@@ -102,7 +107,7 @@
             </div>
             <div class="cv-cf">
               <label>VIGENCIA (DÍAS)</label>
-              <input type="number" id="vigenciaDias" value="30" min="1" max="365" oninput="updateSummary()" />
+              <input type="number" id="vigenciaDias" value="30" min="1" max="120" oninput="updateSummary()" />
             </div>
             <div class="cv-cf">
               <label>DESCUENTO %</label>
@@ -282,7 +287,7 @@
             <div class="admin-create-label">// nuevo vendedor</div>
             <div class="admin-create-fields">
               <input id="newVendorName" class="admin-input" type="text" placeholder="Nombre" maxlength="60" autocomplete="off" />
-              <input id="newVendorPin" class="admin-input" type="password" placeholder="PIN (mín. 4 chars)" maxlength="30" autocomplete="off" />
+              <input id="newVendorPin" class="admin-input" type="password" placeholder="PIN (mín. 6 chars)" maxlength="30" autocomplete="off" />
               <button onclick="createVendor()" class="admin-create-btn">+ AGREGAR</button>
             </div>
           </div>
