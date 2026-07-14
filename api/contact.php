@@ -27,6 +27,33 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
   exit;
 }
 
+// ── Rate limiting por IP ──
+// Endpoint público (formulario web + botón Email del cotizador): sin límite es
+// un vector de spam/mail-bomb. Mismo mecanismo de archivos que chat.php.
+// Holgado para no molestar a un usuario real: 5 envíos cada 10 minutos.
+(function () {
+  $ip       = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+  $rateDir  = sys_get_temp_dir() . '/mirmibug_contact_rate';
+  if (!is_dir($rateDir)) @mkdir($rateDir, 0700, true);
+  $rateFile = $rateDir . '/' . md5($ip) . '.json';
+  $now      = time();
+  $window   = 600; // 10 min
+  $limit    = 5;
+
+  $hits = [];
+  if (file_exists($rateFile)) {
+    $hits = json_decode((string)file_get_contents($rateFile), true) ?: [];
+    $hits = array_filter($hits, static fn($t) => is_int($t) && $t > $now - $window);
+  }
+  if (count($hits) >= $limit) {
+    http_response_code(429);
+    echo json_encode(['ok' => false, 'error' => 'Demasiados envíos. Intenta de nuevo en unos minutos.'], JSON_UNESCAPED_UNICODE);
+    exit;
+  }
+  $hits[] = $now;
+  @file_put_contents($rateFile, json_encode(array_values($hits)), LOCK_EX);
+})();
+
 require_once __DIR__ . '/config.php';
 
 define('LOG_FILE', __DIR__ . '/contact.log');

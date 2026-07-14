@@ -12,11 +12,12 @@ if (preg_match('#^https?://localhost(:\d+)?$#', $origin)) {
 if (in_array($origin, $allowed_origins, true)) {
   header("Access-Control-Allow-Origin: $origin");
   header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-  header('Access-Control-Allow-Headers: Content-Type, X-Admin-Token');
+  header('Access-Control-Allow-Headers: Content-Type, X-Vendor-Token, X-Admin-Token');
 }
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(204); exit; }
 
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/vendor-auth.php';
 
 $action = $_GET['action'] ?? '';
 
@@ -72,9 +73,15 @@ try {
       break;
 
     // ══════════════════════════════════
-    // GET_PRICES — precios de servicios/equipos (público)
+    // GET_PRICES — precios de servicios/equipos (solo vendedores)
+    // Es la estructura de costos interna: no se expone públicamente.
     // ══════════════════════════════════
     case 'get_prices':
+      if (!isValidVendor($pdo)) {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'error' => 'No autorizado']);
+        exit;
+      }
       $stmt = $pdo->prepare("SELECT cfg_value FROM company_config WHERE cfg_key = 'price_overrides'");
       $stmt->execute();
       $val = $stmt->fetchColumn();
@@ -146,17 +153,27 @@ function requireAdmin(PDO $pdo): void {
     exit;
   }
 
-  // DB-based validation (stateless)
-  $stmt = $pdo->prepare("SELECT id FROM sales_vendors WHERE admin_token = ? AND role = 'admin' AND active = 1");
+  // DB-based validation (stateless), honrando la expiración del token.
+  $hasExp = columnExists($pdo, 'sales_vendors', 'token_expires_at');
+  $sql = 'SELECT id' . ($hasExp ? ', token_expires_at' : '') .
+         " FROM sales_vendors WHERE admin_token = ? AND role = 'admin' AND active = 1";
+  $stmt = $pdo->prepare($sql);
   $stmt->execute([$token]);
-  if (!$stmt->fetch()) {
-    // Fallback: session-based validation (legacy)
-    @session_start();
-    if (!isset($_SESSION['admin_token']) || $token !== $_SESSION['admin_token']) {
-      http_response_code(403);
-      echo json_encode(['ok' => false, 'error' => 'No autorizado']);
+  $row = $stmt->fetch(PDO::FETCH_ASSOC);
+  if ($row) {
+    if ($hasExp && tokenExpired($row['token_expires_at'] ?? null)) {
+      http_response_code(401);
+      echo json_encode(['ok' => false, 'error' => 'Sesión expirada']);
       exit;
     }
+    return;
+  }
+  // Fallback: session-based validation (legacy)
+  @session_start();
+  if (!isset($_SESSION['admin_token']) || $token !== $_SESSION['admin_token']) {
+    http_response_code(403);
+    echo json_encode(['ok' => false, 'error' => 'No autorizado']);
+    exit;
   }
 }
 
@@ -176,9 +193,14 @@ function isValidVendor(PDO $pdo): bool {
   $token = $_SERVER['HTTP_X_VENDOR_TOKEN'] ?? $_SERVER['HTTP_X_ADMIN_TOKEN'] ?? '';
   if ($token === '') return false;
   try {
-    $stmt = $pdo->prepare("SELECT id FROM sales_vendors WHERE (vendor_token = ? OR admin_token = ?) AND active = 1");
+    $hasExp = columnExists($pdo, 'sales_vendors', 'token_expires_at');
+    $sql = 'SELECT ' . ($hasExp ? 'token_expires_at' : 'id') .
+           ' FROM sales_vendors WHERE (vendor_token = ? OR admin_token = ?) AND active = 1';
+    $stmt = $pdo->prepare($sql);
     $stmt->execute([$token, $token]);
-    return (bool) $stmt->fetch();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$row) return false;
+    return !($hasExp && tokenExpired($row['token_expires_at'] ?? null));
   } catch (Throwable $ignore) {
     return false;
   }
