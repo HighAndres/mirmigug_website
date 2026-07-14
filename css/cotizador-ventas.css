@@ -1,34 +1,74 @@
 /* =========================
    COTIZADOR DE VENTAS — TECH REDESIGN
    Mirmibug IT Solutions · MX
+   Fuentes (DM Sans + Space Mono) se cargan vía <link> en el HTML,
+   igual que en la página principal.
 ========================= */
 
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap');
-
 :root {
-  --bg:       #000;
-  --bg2:      #080808;
+  /* Escala de superficies. Antes todo vivía entre #000 y #0a0a0a, sin
+     jerarquía: el resultado era plano y más negro que la propia marca.
+     Estos valores replican el escalonado de index.html. */
+  --bg:        #0a0a0a;  /* fondo de página */
+  --surface-1: #121212;  /* paneles */
+  --surface-2: #1a1a1a;  /* cards, modales */
+  --surface-3: #222;     /* hover / elevado */
+  /* El PIN gate y el terminal llevan su propio negro, más profundo y a
+     propósito: son las dos piezas donde la estética terminal es la firma. */
+
   --accent:   #38d84e;
   --accent2:  rgba(56,216,78,0.18);
   --accent3:  rgba(56,216,78,0.06);
   --glow:     rgba(56,216,78,0.35);
-  --border:   rgba(255,255,255,0.07);
+  --border:   rgba(255,255,255,0.12);
   --border2:  rgba(56,216,78,0.28);
-  --muted:    rgba(255,255,255,0.55);
-  --muted2:   rgba(255,255,255,0.32);
-  --mono:     'JetBrains Mono', 'Courier New', monospace;
+  --muted:    rgba(255,255,255,0.62);
+  --muted2:   rgba(255,255,255,0.42);
+  --mono:     'Space Mono', 'Courier New', monospace;
+
+  /* Radios. La marca usa 16-18px; el cotizador usaba 3-4px.
+     --r-sharp queda reservado al PIN gate y al terminal, donde el
+     canto vivo es intencional y es firma de marca. */
+  --r-card:  14px;
+  --r-ctl:   10px;
+  --r-chip:  6px;
+  --r-pill:  999px;
+  --r-sharp: 4px;
+
+  /* Sombra de marca: profundidad negra + halo verde tenue (index.html .terminal) */
+  --shadow-card: 0 20px 60px rgba(0,0,0,0.5), 0 0 40px rgba(56,216,78,0.05);
 }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; }
 
+/* Scrollbars acordes al tema: por defecto salen blancas sobre los paneles. */
+* { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.18) transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: rgba(255,255,255,0.18);
+  border-radius: var(--r-pill);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-thumb:hover { background: var(--border2); background-clip: content-box; }
+
+/* La vista previa del PDF es un documento claro: el thumb claro sería invisible */
+.pdf-preview-content { scrollbar-color: rgba(0,0,0,0.28) transparent; }
+.pdf-preview-content::-webkit-scrollbar-thumb {
+  background: rgba(0,0,0,0.28);
+  background-clip: content-box;
+}
+
 body {
-  font-family: Inter, system-ui, sans-serif;
+  font-family: 'DM Sans', system-ui, sans-serif;
   background: var(--bg);
   color: #fff;
   font-size: 14px;
-  /* Dot grid background */
-  background-image: radial-gradient(rgba(56,216,78,0.07) 1px, transparent 1px);
+  /* Dot grid: más tenue que antes porque el fondo ya no es negro puro
+     y las cards ahora tienen superficie propia con la que competiría. */
+  background-image: radial-gradient(rgba(56,216,78,0.05) 1px, transparent 1px);
   background-size: 28px 28px;
 }
 
@@ -69,7 +109,7 @@ body {
   padding: 48px 52px;
   background: rgba(8,8,8,0.98);
   border: 1px solid var(--border2);
-  border-radius: 4px;
+  border-radius: var(--r-sharp);
   min-width: 340px;
   text-align: center;
   box-shadow: 0 0 0 1px rgba(56,216,78,0.1), 0 0 60px rgba(56,216,78,0.12), inset 0 1px 0 rgba(56,216,78,0.1);
@@ -155,7 +195,7 @@ body {
   gap: 8px;
   width: 100%;
   border: 1px solid var(--border2);
-  border-radius: 4px;
+  border-radius: var(--r-sharp);
   background: rgba(56,216,78,0.04);
   padding: 4px 12px;
   margin-top: 6px;
@@ -184,7 +224,7 @@ body {
 .pin-btn {
   width: 100%;
   padding: 13px;
-  border-radius: 4px;
+  border-radius: var(--r-sharp);
   background: var(--accent);
   color: #000;
   font-family: var(--mono);
@@ -216,7 +256,7 @@ body {
   top: 0; left: 0;
   width: 100%;
   z-index: 100;
-  background: rgba(0,0,0,0.90);
+  background: rgba(10,10,10,0.88);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--border);
@@ -249,11 +289,11 @@ body {
 
 .cv-badge {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 1px;
   padding: 3px 8px;
-  border-radius: 2px;
+  border-radius: var(--r-chip);
   background: var(--accent3);
   color: var(--accent);
   border: 1px solid var(--border2);
@@ -280,7 +320,7 @@ body {
 
 .cv-status-text {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--accent);
   letter-spacing: 2px;
 }
@@ -299,7 +339,7 @@ body {
 
 .cv-print-btn {
   padding: 6px 14px;
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   border: 1px solid var(--border2);
   background: var(--accent3);
   color: var(--accent);
@@ -315,14 +355,23 @@ body {
   box-shadow: 0 0 12px var(--glow);
 }
 
+/* Elementos del header que solo aparecen con sesión iniciada. El JS agrega
+   .is-shown; así los media queries pueden seguir ocultándolos por ancho. */
+.cv-user-badge,
+.cv-admin-btn,
+.cv-logout-btn { display: none; }
+.cv-user-badge.is-shown,
+.cv-admin-btn.is-shown,
+.cv-logout-btn.is-shown { display: inline-block; }
+
 /* ── USER BADGE ── */
 .cv-user-badge {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 1px;
   padding: 4px 10px;
-  border-radius: 2px;
+  border-radius: var(--r-chip);
   background: var(--accent3);
   color: var(--accent);
   border: 1px solid var(--border2);
@@ -331,12 +380,12 @@ body {
 /* ── LOGOUT BUTTON ── */
 .cv-logout-btn {
   padding: 6px 12px;
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   border: 1px solid rgba(255, 68, 68, 0.3);
   background: rgba(255, 68, 68, 0.06);
   color: #ff4444;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 1px;
   cursor: pointer;
@@ -349,12 +398,12 @@ body {
 
 .cv-admin-btn {
   padding: 6px 12px;
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   border: 1px solid var(--border2);
   background: var(--accent3);
   color: var(--accent);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 1px;
   cursor: pointer;
@@ -364,6 +413,42 @@ body {
   background: var(--accent2);
   box-shadow: 0 0 12px var(--glow);
 }
+
+/* ══════════════════════════════════
+   BANNER DE EDICIÓN
+══════════════════════════════════ */
+.cv-edit-banner {
+  max-width: 1600px;
+  margin: 60px auto 0;
+  padding: 10px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: linear-gradient(90deg, rgba(56,216,78,0.14), rgba(56,216,78,0.06));
+  border: 1px solid var(--border2);
+  border-radius: var(--r-ctl);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--accent);
+}
+.cv-edit-banner-text { letter-spacing: .3px; }
+.cv-edit-banner-exit {
+  flex-shrink: 0;
+  background: transparent;
+  border: 1px solid var(--border2);
+  border-radius: var(--r-chip);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: color .15s, border-color .15s;
+}
+.cv-edit-banner-exit:hover { color: var(--accent); border-color: var(--accent); }
+
+/* Con el banner visible, el main no necesita el padding-top que reserva el header */
+.app--editing .cv-main { padding-top: 12px; }
 
 /* ══════════════════════════════════
    MAIN LAYOUT
@@ -384,17 +469,18 @@ body {
    CLIENT BAR
 ══════════════════════════════════ */
 .cv-client-bar {
-  background: rgba(10,10,10,0.95);
+  background: var(--surface-1);
   border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 16px 20px 12px;
-  margin-bottom: 14px;
+  border-radius: var(--r-card);
+  padding: 20px 24px 18px;
+  margin-bottom: 16px;
   position: relative;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.3);
 }
 
 .cv-client-bar-label {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted2);
   letter-spacing: 1px;
   margin-bottom: 12px;
@@ -403,7 +489,7 @@ body {
 .cv-client-fields {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
+  gap: 14px;
 }
 
 .cv-cf {
@@ -415,7 +501,7 @@ body {
 
 .cv-cf label {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--muted2);
   letter-spacing: 1.5px;
@@ -424,16 +510,16 @@ body {
 .cv-cf input,
 .cv-cf textarea,
 .cv-cf select {
-  background: rgba(255,255,255,0.03);
+  background: rgba(255,255,255,0.05);
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   color: #fff;
-  font-family: Inter, sans-serif;
+  font-family: 'DM Sans', sans-serif;
   font-size: 13px;
-  padding: 8px 10px;
+  padding: 10px 12px;
   outline: none;
   resize: none;
-  transition: border-color .15s, background .15s;
+  transition: border-color .15s, background .15s, box-shadow .15s;
 }
 .cv-cf select {
   appearance: none;
@@ -444,13 +530,14 @@ body {
   padding-right: 28px;
   cursor: pointer;
 }
-.cv-cf select option { background: #111; color: #fff; }
+.cv-cf select option { background: var(--surface-2); color: #fff; }
 
 .cv-cf input:focus,
 .cv-cf textarea:focus,
 .cv-cf select:focus {
-  border-color: var(--border2);
+  border-color: var(--accent);
   background: var(--accent3);
+  box-shadow: 0 0 0 3px rgba(56,216,78,0.12);
 }
 .cv-cf input::placeholder,
 .cv-cf textarea::placeholder { color: var(--muted2); font-size: 12px; }
@@ -468,14 +555,14 @@ body {
 
 .cv-grid-label {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted2);
   letter-spacing: .5px;
 }
 
 .cv-grid-count {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--accent);
 }
 
@@ -485,20 +572,21 @@ body {
 .cv-svc-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
+  gap: 14px;
 }
 
 /* ── CARD ── */
 .svc-card {
   position: relative;
-  background: rgba(10,10,10,0.95);
+  background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 16px;
+  border-radius: var(--r-card);
+  padding: 20px;
   cursor: pointer;
-  transition: border-color .2s, box-shadow .2s, background .2s;
+  transition: border-color .2s, box-shadow .2s, background .2s, transform .2s;
   overflow: hidden;
   user-select: none;
+  box-shadow: 0 2px 10px rgba(0,0,0,0.35);
 }
 
 /* Corner marks */
@@ -515,17 +603,20 @@ body {
 .svc-card::before { top: 0; left: 0; border-width: 1px 0 0 1px; }
 .svc-card::after  { bottom: 0; right: 0; border-width: 0 1px 1px 0; }
 
+/* Glow + lift: la fórmula de hover de la marca (index.html) */
 .svc-card:hover {
-  border-color: rgba(56,216,78,0.2);
-  background: rgba(56,216,78,0.02);
+  border-color: var(--border2);
+  background: var(--surface-3);
+  box-shadow: 0 8px 24px rgba(0,0,0,0.45), 0 0 24px rgba(56,216,78,0.18);
+  transform: translateY(-2px);
 }
 .svc-card:hover::before,
 .svc-card:hover::after { border-color: var(--accent); }
 
 .svc-card.active {
-  border-color: var(--border2);
-  background: rgba(56,216,78,0.04);
-  box-shadow: 0 0 20px rgba(56,216,78,0.10), inset 0 0 40px rgba(56,216,78,0.03);
+  border-color: var(--accent);
+  background: linear-gradient(180deg, rgba(56,216,78,0.07), rgba(56,216,78,0.02)), var(--surface-2);
+  box-shadow: 0 8px 28px rgba(0,0,0,0.5), 0 0 28px rgba(56,216,78,0.16);
   cursor: default;
 }
 .svc-card.active::before,
@@ -537,7 +628,7 @@ body {
   top: 10px;
   right: 10px;
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 1px;
   color: var(--muted2);
@@ -581,20 +672,30 @@ body {
 /* Subname */
 .svc-sub {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 11px;
   color: var(--muted2);
   letter-spacing: .5px;
   margin-bottom: 10px;
 }
 
 /* Rate label */
+/* Pie de la card: tarifa a la izquierda y "✕ quitar" a la derecha, en la
+   misma fila. Antes el botón iba absoluto y se montaba sobre la tarifa. */
+.svc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  margin-top: 10px;
+  min-height: 34px;
+}
+
 .svc-rate {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 11px;
   color: var(--muted2);
-  border-top: 1px solid var(--border);
-  padding-top: 8px;
-  margin-top: 8px;
 }
 
 /* Subtotal badge */
@@ -619,7 +720,7 @@ body {
 
 .svc-qty-label {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 11px;
   color: var(--muted2);
   letter-spacing: 1px;
   margin-bottom: 6px;
@@ -636,7 +737,7 @@ body {
   height: 28px;
   background: rgba(255,255,255,0.06);
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   color: #fff;
   font-size: 16px;
   font-weight: 300;
@@ -657,7 +758,7 @@ body {
   height: 28px;
   background: rgba(255,255,255,0.04);
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   color: var(--accent);
   font-family: var(--mono);
   font-size: 14px;
@@ -675,7 +776,7 @@ body {
   margin-top: 10px;
   margin-bottom: 8px;
   gap: 0;
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   overflow: hidden;
   border: 1px solid var(--border);
 }
@@ -685,7 +786,7 @@ body {
   flex: 1;
   padding: 5px 4px;
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 1px;
   text-align: center;
@@ -719,16 +820,15 @@ body {
 /* Close button */
 .svc-close {
   display: none;
-  position: absolute;
-  bottom: 10px;
-  right: 10px;
+  flex-shrink: 0;
+  white-space: nowrap;
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 11px;
   color: var(--muted2);
   background: none;
   border: 1px solid var(--border);
-  border-radius: 2px;
-  padding: 3px 6px;
+  border-radius: var(--r-chip);
+  padding: 4px 8px;
   cursor: pointer;
   letter-spacing: .5px;
   transition: color .12s, border-color .12s;
@@ -744,7 +844,7 @@ body {
 .cv-terminal {
   background: rgba(4,8,4,0.98);
   border: 1px solid var(--border2);
-  border-radius: 4px;
+  border-radius: var(--r-sharp);
   overflow: hidden;
   margin-bottom: 12px;
   box-shadow: 0 0 30px rgba(56,216,78,0.08);
@@ -771,7 +871,7 @@ body {
 
 .cv-terminal-title {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted2);
   letter-spacing: .5px;
   flex: 1;
@@ -809,13 +909,13 @@ body {
 
 .t-item-name {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: #a8ff8c;
   flex: 1;
 }
 .t-item-amount {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--accent);
   font-weight: 700;
   white-space: nowrap;
@@ -823,7 +923,7 @@ body {
 
 .t-sep {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--border2);
   margin: 10px 0 8px;
 }
@@ -836,13 +936,13 @@ body {
 }
 .t-total-label {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--muted2);
   letter-spacing: 1px;
 }
 .t-noiva {
-  font-size: 9px;
+  font-size: 11px;
   color: var(--muted2);
   font-weight: 400;
 }
@@ -860,16 +960,16 @@ body {
   justify-content: space-between;
   margin-bottom: 8px;
 }
-.t-iva-label  { font-family: var(--mono); font-size: 9px; color: var(--muted2); }
-.t-iva-amount { font-family: var(--mono); font-size: 9px; color: var(--muted2); }
+.t-iva-label  { font-family: var(--mono); font-size: 11px; color: var(--muted2); }
+.t-iva-amount { font-family: var(--mono); font-size: 11px; color: var(--muted2); }
 
 /* ── MODE TAGS IN TERMINAL ── */
 .t-mode-tag {
-  font-size: 8px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 1px;
   padding: 1px 5px;
-  border-radius: 2px;
+  border-radius: var(--r-chip);
   background: var(--accent3);
   color: var(--accent);
   border: 1px solid var(--border2);
@@ -889,7 +989,7 @@ body {
 }
 .t-equip-header .t-item-name {
   color: var(--muted2);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 /* ── UNICO ROW IN TERMINAL ── */
@@ -903,7 +1003,7 @@ body {
 /* ── FOLIO IN TERMINAL ── */
 .t-folio {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--accent);
   letter-spacing: 1px;
@@ -928,15 +1028,15 @@ body {
    ACTIONS PANEL
 ══════════════════════════════════ */
 .cv-actions-panel {
-  background: rgba(10,10,10,0.95);
+  background: var(--surface-1);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-card);
   padding: 16px;
 }
 
 .cv-actions-label {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted2);
   letter-spacing: 1px;
   margin-bottom: 12px;
@@ -954,12 +1054,12 @@ body {
   align-items: center;
   gap: 5px;
   padding: 14px 10px;
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   border: 1px solid var(--border);
   background: rgba(255,255,255,0.03);
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 1px;
   cursor: pointer;
@@ -982,8 +1082,13 @@ body {
 .cv-act-email { border-color: var(--border); }
 .cv-act-email:hover { background: rgba(255,255,255,0.06); color: #fff; }
 
+/* El link es el entregable del cotizador: se destaca del resto del panel. */
 .cv-share-result {
-  margin-top: 12px;
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--border2);
+  border-radius: var(--r-ctl);
+  background: var(--accent3);
   font-family: var(--mono);
   font-size: 11px;
   color: var(--muted);
@@ -997,30 +1102,35 @@ body {
 .cv-share-url input {
   flex: 1;
   padding: 7px 8px;
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   border: 1px solid var(--border);
   background: rgba(255,255,255,0.03);
   color: var(--accent);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   outline: none;
 }
 .cv-share-url button {
-  padding: 7px 12px;
-  border-radius: 3px;
-  border: 1px solid var(--border2);
-  background: var(--accent2);
-  color: var(--accent);
+  padding: 7px 14px;
+  border-radius: var(--r-ctl);
+  border: none;
+  background: var(--accent);
+  color: #06210c;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
   letter-spacing: .5px;
+  transition: box-shadow .15s, opacity .15s;
+}
+.cv-share-url button:hover {
+  box-shadow: 0 0 16px var(--glow);
+  opacity: .92;
 }
 .cv-share-hint {
   display: block;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted2);
 }
 
@@ -1051,13 +1161,13 @@ body {
 }
 .equip-header-label {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted2);
   letter-spacing: .5px;
 }
 .equip-header-count {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: #64b5f6;
 }
 
@@ -1071,11 +1181,11 @@ body {
 
 .equip-chip {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: .5px;
   padding: 6px 12px;
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   border: 1px solid var(--border);
   background: rgba(255,255,255,0.03);
   color: var(--muted);
@@ -1109,9 +1219,9 @@ body {
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
-  background: rgba(10,10,10,0.95);
+  background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-card);
   transition: border-color .15s;
   animation: fadeInLine .2s ease;
 }
@@ -1129,9 +1239,9 @@ body {
   min-width: 100px;
   background: rgba(255,255,255,0.03);
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   color: #fff;
-  font-family: Inter, sans-serif;
+  font-family: 'DM Sans', sans-serif;
   font-size: 12px;
   padding: 6px 8px;
   outline: none;
@@ -1154,7 +1264,7 @@ body {
   height: 24px;
   background: rgba(255,255,255,0.06);
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   color: #fff;
   font-size: 14px;
   cursor: pointer;
@@ -1173,7 +1283,7 @@ body {
   text-align: center;
   background: rgba(255,255,255,0.04);
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   color: var(--accent);
   font-family: var(--mono);
   font-size: 12px;
@@ -1195,7 +1305,7 @@ body {
   height: 24px;
   background: rgba(255,255,255,0.04);
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   color: var(--accent);
   font-family: var(--mono);
   font-size: 12px;
@@ -1221,11 +1331,11 @@ body {
 
 .equip-row-remove {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted2);
   background: none;
   border: 1px solid var(--border);
-  border-radius: 2px;
+  border-radius: var(--r-chip);
   padding: 3px 6px;
   cursor: pointer;
   flex-shrink: 0;
@@ -1242,9 +1352,9 @@ body {
   padding: 8px 12px;
   background: rgba(33,150,243,0.04);
   border: 1px solid rgba(33,150,243,0.15);
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted);
   letter-spacing: .5px;
 }
@@ -1267,15 +1377,17 @@ body {
   z-index: 9000;
   padding: 20px;
 }
+/* Un modal flota por encima de todo: va en la superficie más alta, no en la
+   más oscura. */
 .admin-box {
-  background: var(--bg2);
+  background: var(--surface-2);
   border: 1px solid var(--border2);
-  border-radius: 6px;
+  border-radius: var(--r-card);
   width: 100%;
   max-width: 560px;
   max-height: 80vh;
   overflow-y: auto;
-  box-shadow: 0 0 40px var(--glow), 0 0 0 1px rgba(56,216,78,0.1);
+  box-shadow: var(--shadow-card), 0 0 0 1px rgba(56,216,78,0.1);
 }
 .admin-header {
   display: flex;
@@ -1298,7 +1410,7 @@ body {
   font-size: 16px;
   width: 30px;
   height: 30px;
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   cursor: pointer;
   transition: all 0.15s;
 }
@@ -1314,7 +1426,7 @@ body {
 }
 .admin-create-label {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted2);
   letter-spacing: 1px;
   margin-bottom: 10px;
@@ -1326,7 +1438,7 @@ body {
 .admin-input {
   flex: 1;
   padding: 10px 12px;
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   border: 1px solid var(--border);
   background: rgba(255,255,255,0.04);
   color: #fff;
@@ -1343,8 +1455,14 @@ body {
   font-size: 11px;
 }
 .admin-create-btn {
+  /* min-height + inline-flex: varios call sites pasan padding:0 inline,
+     que sin esto colapsa el alto y deja el radio con forma de píldora. */
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 10px 16px;
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   border: none;
   background: var(--accent);
   color: #000;
@@ -1364,7 +1482,7 @@ body {
 /* Vendor list */
 .admin-list-label {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted2);
   letter-spacing: 1px;
   padding: 14px 22px 0;
@@ -1412,23 +1530,23 @@ body {
 }
 .admin-role-tag {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 11px;
   color: #000;
   background: var(--accent);
   padding: 1px 6px;
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   font-weight: 700;
   letter-spacing: 1px;
 }
 .admin-status-active {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 11px;
   color: var(--accent);
   letter-spacing: 1px;
 }
 .admin-status-inactive {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 11px;
   color: #ff4444;
   letter-spacing: 1px;
 }
@@ -1444,7 +1562,7 @@ body {
   color: var(--muted);
   width: 32px;
   height: 32px;
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   cursor: pointer;
   font-size: 14px;
   display: flex;
@@ -1466,12 +1584,12 @@ body {
 ══════════════════════════════════ */
 .cv-hist-btn {
   padding: 6px 12px;
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   border: 1px solid var(--border2);
   background: var(--accent3);
   color: var(--accent);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 1px;
   cursor: pointer;
@@ -1494,7 +1612,7 @@ body {
 }
 .t-discount-label {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: #ffb74d;
   letter-spacing: 1px;
 }
@@ -1525,7 +1643,7 @@ body {
 }
 .admin-tab {
   padding: 7px 16px;
-  border-radius: 3px 3px 0 0;
+  border-radius: var(--r-chip) var(--r-chip) 0 0;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted2);
@@ -1573,7 +1691,7 @@ body {
 }
 .price-section-label {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted2);
   letter-spacing: 1px;
   margin-bottom: 10px;
@@ -1587,7 +1705,7 @@ body {
 .price-row {
   background: rgba(255,255,255,0.03);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   padding: 10px 12px;
 }
 .price-row-name {
@@ -1604,7 +1722,7 @@ body {
 }
 .price-row-fields label {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted2);
   display: flex;
   flex-direction: column;
@@ -1613,7 +1731,7 @@ body {
 .price-input {
   background: rgba(255,255,255,0.05);
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   color: #fff;
   font-family: var(--mono);
   font-size: 12px;
@@ -1660,7 +1778,7 @@ body {
   gap: 12px;
   padding: 12px 14px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-ctl);
   margin-bottom: 6px;
   transition: border-color .15s, background .15s;
 }
@@ -1683,7 +1801,7 @@ body {
   flex-wrap: wrap;
   gap: 8px;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted2);
   margin-bottom: 6px;
 }
@@ -1698,10 +1816,10 @@ body {
 .hist-totales { display: flex; gap: 6px; flex-wrap: wrap; }
 .hist-badge {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   padding: 2px 8px;
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   letter-spacing: .5px;
 }
 .hist-badge-green { background: rgba(56,216,78,0.15); color: var(--accent); border: 1px solid rgba(56,216,78,0.3); }
@@ -1759,18 +1877,21 @@ body {
   .cv-date { display: none; }
   .cv-header-center { display: none; }
   .cv-print-btn { display: none; }
-}
-
-@media (max-width: 900px) {
-  .cv-admin-btn { display: none; }
+  /* .is-shown va con doble clase: hay que igualar especificidad para ganarle */
+  .cv-admin-btn,
+  .cv-admin-btn.is-shown { display: none; }
 }
 
 @media (max-width: 480px) {
   .cv-svc-grid { grid-template-columns: 1fr; }
   .cv-client-fields { grid-template-columns: 1fr; }
   .pin-box { padding: 32px 20px; min-width: unset; width: 92vw; }
-  .cv-user-badge { font-size: 9px; padding: 3px 6px; }
-  .cv-logout-btn { font-size: 9px; padding: 4px 8px; }
+  .cv-user-badge { font-size: 11px; padding: 3px 6px; }
+  .cv-logout-btn { font-size: 11px; padding: 4px 8px; }
+  /* El header no entra a este ancho: se sacrifica lo decorativo */
+  .cv-badge { display: none; }
+  .cv-header-inner { padding: 0 12px; gap: 8px; }
+  .cv-header-right { gap: 8px; }
   .admin-create-fields { flex-direction: column; }
   .admin-overlay { padding: 10px; }
   .admin-box { max-height: 90vh; }
@@ -1791,10 +1912,10 @@ body {
   bottom: 28px;
   left: 50%;
   transform: translateX(-50%) translateY(80px);
-  background: #111;
+  background: var(--surface-2);
   color: #fff;
   border: 1px solid rgba(56,216,78,0.45);
-  border-radius: 4px;
+  border-radius: var(--r-card);
   padding: 11px 22px;
   font-family: var(--mono);
   font-size: 13px;
@@ -1852,7 +1973,7 @@ body {
   inset: 0;
   background: rgba(255,255,255,0.1);
   border: 1px solid var(--border);
-  border-radius: 22px;
+  border-radius: var(--r-pill);
   transition: background .2s, border-color .2s;
 }
 .cv-toggle-slider::before {
@@ -1886,7 +2007,7 @@ body {
   padding: 8px 12px;
   background: rgba(56,216,78,0.04);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-card);
   margin-bottom: 10px;
   flex-wrap: wrap;
 }
@@ -1908,7 +2029,7 @@ body {
   align-items: center;
   background: rgba(56,216,78,0.08);
   border: 1px solid rgba(56,216,78,0.25);
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   overflow: hidden;
 }
 .cv-tpl-apply {
@@ -1928,7 +2049,7 @@ body {
   border: none;
   border-left: 1px solid rgba(56,216,78,0.2);
   color: var(--muted2);
-  font-size: 10px;
+  font-size: 12px;
   padding: 4px 6px;
   cursor: pointer;
   transition: color .15s, background .15s;
@@ -1941,7 +2062,7 @@ body {
   font-family: var(--mono);
   font-size: 11px;
   padding: 4px 10px;
-  border-radius: 3px;
+  border-radius: var(--r-ctl);
   cursor: pointer;
   white-space: nowrap;
   transition: background .15s;
@@ -1953,9 +2074,9 @@ body {
    PDF PREVIEW MODAL
 ══════════════════════════════════ */
 .pdf-preview-box {
-  background: #111;
+  background: var(--surface-2);
   border: 1px solid var(--border2);
-  border-radius: 4px;
+  border-radius: var(--r-card);
   width: min(900px, 96vw);
   max-height: 92vh;
   display: flex;

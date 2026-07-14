@@ -12,7 +12,7 @@ if (preg_match('#^https?://localhost(:\d+)?$#', $origin)) {
 if (in_array($origin, $allowed_origins, true)) {
   header("Access-Control-Allow-Origin: $origin");
   header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-  header('Access-Control-Allow-Headers: Content-Type, X-Admin-Token');
+  header('Access-Control-Allow-Headers: Content-Type, X-Vendor-Token, X-Admin-Token');
 }
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
   http_response_code(204);
@@ -20,9 +20,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/vendor-auth.php';
 
 // ── Tokens de admin en memoria (sesión PHP) ──
 session_start();
+
+// Umbrales del rate limiting de login (ver helpers al final del archivo).
+// Van acá arriba porque const, a diferencia de las funciones, no se hoistea.
+const LOGIN_MAX_FAILS   = 8;
+const LOGIN_FAIL_WINDOW = 900; // 15 minutos
+
+// Vida del token de sesión. Un login lo renueva; logout lo revoca.
+const TOKEN_TTL_HOURS = 12;
 
 $action = $_GET['action'] ?? '';
 
@@ -50,6 +59,16 @@ try {
         exit;
       }
 
+      // El PIN es el único factor de acceso y el espacio de búsqueda es chico,
+      // así que el lockout por IP es la defensa real: sleep(1) solo no alcanza
+      // porque un atacante paraleliza las conexiones.
+      $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+      if (countLoginFailures($ip) >= LOGIN_MAX_FAILS) {
+        http_response_code(429);
+        echo json_encode(['ok' => false, 'error' => 'Demasiados intentos fallidos. Espera unos minutos.']);
+        exit;
+      }
+
       $data = json_decode(file_get_contents('php://input'), true);
       $pin  = trim((string)($data['pin'] ?? ''));
 
@@ -73,11 +92,14 @@ try {
       }
 
       if (!$matched) {
+        recordLoginFailure($ip);
         sleep(1); // ralentiza brute force
         http_response_code(401);
         echo json_encode(['ok' => false, 'error' => 'PIN incorrecto']);
         exit;
       }
+
+      clearLoginFailures($ip);
 
       // Generar vendor_token para todos los usuarios
       $vendorToken = bin2hex(random_bytes(16));
@@ -103,16 +125,38 @@ try {
         $response['admin_token'] = $adminToken;
       }
 
-      // Persistir tokens en DB para auth stateless (no depender de sesión PHP)
+      // Persistir tokens en DB para auth stateless (no depender de sesión PHP).
+      // Con vencimiento si la columna existe; sin ella, degrada al comportamiento previo.
       try {
-        $colCheck = $pdo->query("SHOW COLUMNS FROM sales_vendors LIKE 'vendor_token'");
-        if ($colCheck->rowCount() > 0) {
-          $upd = $pdo->prepare("UPDATE sales_vendors SET vendor_token = ?, admin_token = ? WHERE vendor_id = ?");
-          $upd->execute([$vendorToken, $adminToken, $matched['vendor_id']]);
+        if (columnExists($pdo, 'sales_vendors', 'vendor_token')) {
+          if (columnExists($pdo, 'sales_vendors', 'token_expires_at')) {
+            $upd = $pdo->prepare("UPDATE sales_vendors SET vendor_token = ?, admin_token = ?, token_expires_at = DATE_ADD(NOW(), INTERVAL ? HOUR) WHERE vendor_id = ?");
+            $upd->execute([$vendorToken, $adminToken, TOKEN_TTL_HOURS, $matched['vendor_id']]);
+          } else {
+            $upd = $pdo->prepare("UPDATE sales_vendors SET vendor_token = ?, admin_token = ? WHERE vendor_id = ?");
+            $upd->execute([$vendorToken, $adminToken, $matched['vendor_id']]);
+          }
         }
       } catch (Throwable $ignore) {}
 
       echo json_encode($response, JSON_UNESCAPED_UNICODE);
+      break;
+
+    // ══════════════════════════════════
+    // LOGOUT — revocar el token del vendedor en la DB
+    // POST — requiere X-Vendor-Token
+    // ══════════════════════════════════
+    case 'logout':
+      $vendorId = requireVendor();
+      try {
+        if (columnExists($pdo, 'sales_vendors', 'vendor_token')) {
+          $upd = $pdo->prepare("UPDATE sales_vendors SET vendor_token = NULL, admin_token = NULL WHERE vendor_id = ?");
+          $upd->execute([$vendorId]);
+        }
+      } catch (Throwable $ignore) {}
+      $_SESSION = [];
+      if (session_id() !== '') session_destroy();
+      echo json_encode(['ok' => true], JSON_UNESCAPED_UNICODE);
       break;
 
     // ══════════════════════════════════
@@ -144,9 +188,9 @@ try {
         exit;
       }
 
-      if (mb_strlen($pin) < 4) {
+      if (mb_strlen($pin) < 6) {
         http_response_code(400);
-        echo json_encode(['ok' => false, 'error' => 'PIN debe tener al menos 4 caracteres']);
+        echo json_encode(['ok' => false, 'error' => 'PIN debe tener al menos 6 caracteres']);
         exit;
       }
 
@@ -184,9 +228,9 @@ try {
         exit;
       }
 
-      if (mb_strlen($newPin) < 4) {
+      if (mb_strlen($newPin) < 6) {
         http_response_code(400);
-        echo json_encode(['ok' => false, 'error' => 'PIN debe tener al menos 4 caracteres']);
+        echo json_encode(['ok' => false, 'error' => 'PIN debe tener al menos 6 caracteres']);
         exit;
       }
 
@@ -290,6 +334,44 @@ try {
   echo json_encode(['ok' => false, 'error' => 'Error del servidor']);
 }
 
+// ── Rate limiting de login (por IP) ──
+// Mismo mecanismo de archivos que chat.php, pero contando solo intentos
+// fallidos: un login exitoso limpia el contador.
+// Las constantes se declaran arriba del try: const no se hoistea.
+
+function loginRateFile(string $ip): string {
+  $dir = sys_get_temp_dir() . '/mirmibug_login_rate';
+  if (!is_dir($dir)) {
+    @mkdir($dir, 0700, true);
+  }
+  return $dir . '/' . md5($ip) . '.json';
+}
+
+function countLoginFailures(string $ip): int {
+  $file = loginRateFile($ip);
+  if (!file_exists($file)) return 0;
+  $hits = json_decode((string)file_get_contents($file), true) ?: [];
+  $now  = time();
+  $hits = array_filter($hits, static fn($t) => is_int($t) && $t > $now - LOGIN_FAIL_WINDOW);
+  return count($hits);
+}
+
+function recordLoginFailure(string $ip): void {
+  $file = loginRateFile($ip);
+  $hits = [];
+  if (file_exists($file)) {
+    $hits = json_decode((string)file_get_contents($file), true) ?: [];
+  }
+  $now  = time();
+  $hits = array_filter($hits, static fn($t) => is_int($t) && $t > $now - LOGIN_FAIL_WINDOW);
+  $hits[] = $now;
+  @file_put_contents($file, json_encode(array_values($hits)), LOCK_EX);
+}
+
+function clearLoginFailures(string $ip): void {
+  @unlink(loginRateFile($ip));
+}
+
 // ── Helpers ──
 
 function requireAdmin(): void {
@@ -301,13 +383,23 @@ function requireAdmin(): void {
     exit;
   }
 
-  // DB-based validation (stateless — no sessions needed)
+  // DB-based validation (stateless), honrando la expiración del token.
   try {
-    $colCheck = $pdo->query("SHOW COLUMNS FROM sales_vendors LIKE 'admin_token'");
-    if ($colCheck->rowCount() > 0) {
-      $stmt = $pdo->prepare("SELECT id FROM sales_vendors WHERE admin_token = ? AND role = 'admin' AND active = 1");
+    if (columnExists($pdo, 'sales_vendors', 'admin_token')) {
+      $hasExp = columnExists($pdo, 'sales_vendors', 'token_expires_at');
+      $sql = 'SELECT id' . ($hasExp ? ', token_expires_at' : '') .
+             " FROM sales_vendors WHERE admin_token = ? AND role = 'admin' AND active = 1";
+      $stmt = $pdo->prepare($sql);
       $stmt->execute([$token]);
-      if ($stmt->fetch()) return; // authorized
+      $row = $stmt->fetch(PDO::FETCH_ASSOC);
+      if ($row) {
+        if ($hasExp && tokenExpired($row['token_expires_at'] ?? null)) {
+          http_response_code(401);
+          echo json_encode(['ok' => false, 'error' => 'Sesión expirada']);
+          exit;
+        }
+        return; // authorized
+      }
     }
   } catch (Throwable $ignore) {}
 

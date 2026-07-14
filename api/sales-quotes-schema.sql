@@ -126,6 +126,14 @@ CREATE TABLE IF NOT EXISTS sales_vendors (
 --   ADD INDEX idx_admin_token  (admin_token);
 
 -- =============================================
+-- Migración: vencimiento de token de sesión (login renueva, logout revoca)
+-- Ejecutar si la tabla ya existe. El código degrada solo si esta columna
+-- falta, pero sin ella los tokens no expiran.
+-- =============================================
+-- ALTER TABLE sales_vendors
+--   ADD COLUMN token_expires_at DATETIME DEFAULT NULL COMMENT 'NULL = sin sesión activa / no expira';
+
+-- =============================================
 -- Seed: vendedor inicial (Andres como admin)
 -- El hash se genera al ejecutar api/vendors.php?action=setup
 -- desde el navegador UNA sola vez.

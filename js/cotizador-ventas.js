@@ -7,10 +7,8 @@
 
 const API_BASE = 'api/vendors.php';
 
-// ── Fallback para desarrollo local (sin servidor PHP) ──
-const LOCAL_DEV_USERS = [
-  { id: 'V001', name: 'Andres', pin: 'mirmi2026', role: 'admin' }
-];
+// Marca los entornos sin backend PHP, donde la gestión de vendedores no aplica.
+// La autenticación SIEMPRE es server-side: no hay catálogo de PINs en el cliente.
 const IS_LOCALHOST = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname.endsWith('github.io');
 
 // ─────────────────────────────────────────
@@ -109,8 +107,10 @@ let equipUidCounter = 0;
 let prevTotalMensual = 0;
 let prevTotalUnico   = 0;
 let currentFolio = null;
+let currentEditToken = null;  // token de la cotización en edición (null = nueva)
 let companyConfig = {};       // datos empresa cargados del servidor
 let _allHistorial = [];       // cache para búsqueda en historial
+let _allVendors   = [];       // cache de vendedores (para resolver nombre por id)
 
 // ─────────────────────────────────────────
 // USUARIOS: helpers
@@ -129,11 +129,24 @@ function isAdmin() {
 }
 
 function logout() {
-  sessionStorage.removeItem('cv_auth');
-  sessionStorage.removeItem('cv_user');
-  sessionStorage.removeItem('cv_admin');
-  sessionStorage.removeItem('cv_vendor');
-  location.reload();
+  // Revocar el token en el servidor antes de limpiar local: si no, el token
+  // seguiría siendo válido en la DB aunque el navegador lo olvide.
+  const token = getVendorToken();
+  const done = () => {
+    sessionStorage.removeItem('cv_auth');
+    sessionStorage.removeItem('cv_user');
+    sessionStorage.removeItem('cv_admin');
+    sessionStorage.removeItem('cv_vendor');
+    location.reload();
+  };
+  if (token && !IS_LOCALHOST) {
+    fetch(`${API_BASE}?action=logout`, {
+      method: 'POST',
+      headers: { 'X-Vendor-Token': token }
+    }).finally(done);
+  } else {
+    done();
+  }
 }
 
 // ─────────────────────────────────────────
@@ -177,19 +190,6 @@ async function checkPin() {
       showPinError();
     }
   } catch (e) {
-    // Fallback local
-    if (IS_LOCALHOST) {
-      const match = LOCAL_DEV_USERS.find(u => u.pin === pin);
-      if (match) {
-        const user = { id: match.id, name: match.name, role: match.role };
-        sessionStorage.setItem('cv_auth', '1');
-        sessionStorage.setItem('cv_user', JSON.stringify(user));
-        sessionStorage.setItem('cv_vendor', 'local-dev-vendor-token');
-        if (match.role === 'admin') sessionStorage.setItem('cv_admin', 'local-dev-token');
-        showApp();
-        return;
-      }
-    }
     const err = document.getElementById('pinError');
     err.textContent = '⚠ ERROR DE CONEXIÓN';
     err.style.display = 'block';
@@ -224,10 +224,12 @@ function initApp() {
 
   const user = getCurrentUser();
   if (user) {
+    // Se revela con una clase, no con style.display: un estilo inline le gana
+    // a los media queries y dejaba el header desbordado en pantallas chicas.
     const badge = document.getElementById('userBadge');
     badge.textContent = `${user.id} // ${user.name}`;
-    badge.style.display = 'inline-block';
-    document.getElementById('logoutBtn').style.display = 'inline-block';
+    badge.classList.add('is-shown');
+    document.getElementById('logoutBtn').classList.add('is-shown');
 
     const vendedorInput = document.getElementById('vendedor');
     vendedorInput.value = user.name;
@@ -236,7 +238,7 @@ function initApp() {
     vendedorInput.style.cursor = 'default';
 
     if (user.role === 'admin') {
-      document.getElementById('adminBtn').style.display = 'inline-block';
+      document.getElementById('adminBtn').classList.add('is-shown');
     }
   }
 
@@ -271,7 +273,10 @@ async function loadCompanyConfig() {
 
 async function loadPriceOverrides() {
   try {
-    const res  = await fetch('api/company-config.php?action=get_prices');
+    const token = getVendorToken() || getAdminToken();
+    const res  = await fetch('api/company-config.php?action=get_prices', {
+      headers: token ? { 'X-Vendor-Token': token } : {}
+    });
     const data = await res.json();
     if (data.ok && data.prices && typeof data.prices === 'object') {
       applyPriceOverrides(data.prices);
@@ -380,8 +385,10 @@ function renderCards() {
           </div>
         </div>
 
-        <div class="svc-rate">${rateTag}</div>
-        <button class="svc-close" onclick="event.stopPropagation();deactivateModule('${svc.id}')">✕ quitar</button>
+        <div class="svc-foot">
+          <div class="svc-rate">${rateTag}</div>
+          <button class="svc-close" onclick="event.stopPropagation();deactivateModule('${svc.id}')">✕ quitar</button>
+        </div>
       </div>`;
   }).join('');
 
@@ -523,6 +530,18 @@ function fmt(n)  { return '$' + Math.round(n).toLocaleString('es-MX'); }
 function fmt2(n) { return Math.round(n).toLocaleString('es-MX'); }
 function val(id) { return document.getElementById(id)?.value?.trim() || ''; }
 
+// Escapa texto antes de meterlo en innerHTML. Los datos del cliente (empresa,
+// contacto, notas...) y de otras cotizaciones pueden contener HTML; sin esto,
+// abrir el historial o imprimir una cotización ajena ejecutaría su payload.
+function escapeHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function getDescuento() {
   const pct = parseFloat(document.getElementById('descuentoPct')?.value || '0') || 0;
   return Math.min(100, Math.max(0, pct));
@@ -595,7 +614,7 @@ function renderEquipRows() {
     return `
       <div class="equip-row">
         <span class="equip-row-icon">${icon}</span>
-        <input type="text" class="equip-row-name" value="${item.name}"
+        <input type="text" class="equip-row-name" value="${escapeHtml(item.name)}"
           placeholder="Descripción del equipo"
           oninput="updateEquipField(${item.uid},'name',this.value)" />
         <div class="equip-row-qty">
@@ -709,7 +728,7 @@ function updateSummary() {
       const lt   = item.qty * item.unitPrice;
       rawUnico  += lt;
       html += `<div class="t-item">
-        <span class="t-item-name">+ ${icon} ${item.name || 'Equipo'} ×${item.qty} <span class="t-mode-tag t-mode-unico">equipo</span></span>
+        <span class="t-item-name">+ ${icon} ${escapeHtml(item.name || 'Equipo')} ×${item.qty} <span class="t-mode-tag t-mode-unico">equipo</span></span>
         <span class="t-item-amount">${fmt(lt)}</span>
       </div>`;
     });
@@ -785,95 +804,134 @@ function typeTerminalLine() {
 }
 
 // ─────────────────────────────────────────
-// EXPORT: WHATSAPP
+// GUARDAR PROPUESTA (base de todo el compartir)
 // ─────────────────────────────────────────
-function exportWhatsApp() {
-  if (!assertAny()) return;
 
-  const empresa   = val('empresa')  || '—';
-  const contacto  = val('contacto') || '—';
-  const notas     = val('notas');
-  const condPago  = val('condPago');
-  const descPct   = getDescuento();
-  const fecha     = new Date().toLocaleDateString('es-MX', { day: '2-digit', month: 'long', year: 'numeric' });
-  const user      = getCurrentUser();
+// Última cotización guardada, para no emitir un folio nuevo por cada clic.
+let _lastSaved = null; // { payload, token, folio, url }
 
-  const vigDias = parseInt(document.getElementById('vigenciaDias')?.value || '30') || 30;
+/**
+ * Persiste la cotización y devuelve { url, folio, token }, o null si falló.
+ * Todos los caminos de compartir pasan por acá: el cliente siempre recibe el
+ * link a propuesta.php, nunca un volcado de texto suelto.
+ *
+ * Si la cotización no cambió desde el último guardado, reusa el link: sin esto,
+ * mandar por WhatsApp y luego copiar el link daría dos folios de lo mismo.
+ */
+async function persistQuote() {
+  const quoteData = buildQuoteData();
+  // En modo edición se manda el token: el servidor actualiza esa cotización
+  // (mismo folio y enlace) en vez de crear una nueva.
+  if (currentEditToken) quoteData.token = currentEditToken;
+  const payload = JSON.stringify(quoteData);
+  if (_lastSaved && _lastSaved.payload === payload) return _lastSaved;
+
+  const res  = await fetch('/api/save-quote.php', {
+    method:  'POST',
+    headers: {
+      'Content-Type':   'application/json',
+      'X-Vendor-Token': getVendorToken(),
+      'X-Admin-Token':  getAdminToken()
+    },
+    body:    payload
+  });
+  const data = await res.json();
+  if (!data.ok) return null;
+
+  // Tras editar, se sigue apuntando a la misma cotización.
+  if (data.updated && data.token) currentEditToken = data.token;
+
+  if (data.folio) currentFolio = data.folio;
+  _lastSaved = {
+    payload,
+    token: data.token,
+    folio: data.folio,
+    url:   `${location.origin}/propuesta.php?token=${data.token}`
+  };
+  return _lastSaved;
+}
+
+/** Resumen corto y compartible: empresa, folio, totales y vigencia. */
+function quoteHeadline() {
+  const q       = buildQuoteData();
+  const incIva  = getIncludeIva();
+  const vigDias = q.vigencia_dias;
   const vigDate = new Date();
   vigDate.setDate(vigDate.getDate() + vigDias);
   const vigStr  = vigDate.toLocaleDateString('es-MX', { day: '2-digit', month: 'long', year: 'numeric' });
 
-  let rawMensual = 0, rawUnico = 0;
-  let linesMensual = '', linesUnico = '';
-
-  activeModules.forEach(id => {
-    const svc  = SERVICES.find(s => s.id === id);
-    const calc = calcSvc(id);
-    if (calc.mode === 'mensual') {
-      rawMensual += calc.total;
-      const p = calc.qty !== 1 ? 's' : '';
-      linesMensual += `\n✅ *${svc.name} — ${svc.sub}*\n`;
-      if (calc.base > 0) linesMensual += `   • Base mensual: ${fmt(calc.base)}\n`;
-      linesMensual += `   • ${calc.qty} ${calc.varUnit}${p} × ${fmt(calc.varRate)}: ${fmt(calc.variable)}\n`;
-      linesMensual += `   • *Subtotal: ${fmt(calc.total)}/mes*\n`;
-    } else if (calc.mode === 'hora') {
-      rawUnico += calc.total;
-      linesUnico += `\n⚡ *${svc.name} — Por hora*\n`;
-      linesUnico += `   • ${calc.hours} hrs × ${fmt(calc.hourlyRate)}/hr\n`;
-      linesUnico += `   • *Subtotal: ${fmt(calc.total)}*\n`;
-    } else if (calc.mode === 'proyecto') {
-      rawUnico += calc.total;
-      linesUnico += `\n🔧 *${svc.name} — Proyecto*\n`;
-      linesUnico += `   • *Monto: ${fmt(calc.total)}*\n`;
-    }
-  });
-
-  let linesEquip = '';
-  equipmentItems.forEach(item => {
-    const cat = EQUIP_CATALOG.find(c => c.id === item.catalogId);
-    const icon = cat ? cat.icon : '📦';
-    const lt   = item.qty * item.unitPrice;
-    rawUnico  += lt;
-    linesEquip += `\n${icon} ${item.name || 'Equipo'} ×${item.qty} = ${fmt(lt)}`;
-  });
-
-  const discMensual    = rawMensual * descPct / 100;
-  const discUnico      = rawUnico   * descPct / 100;
-  const totalMensual   = rawMensual - discMensual;
-  const totalUnico     = rawUnico   - discUnico;
-
-  const folioLine    = currentFolio ? `\n📋 Folio: ${currentFolio}` : '';
-  const vendedorLine = user ? `\n👨‍💼 Vendedor: ${user.name} (${user.id})` : '';
-
-  let text = `🔧 *PROPUESTA MIRMIBUG IT SOLUTIONS*\n📅 ${fecha}\n🏢 ${empresa}\n👤 ${contacto}${vendedorLine}${folioLine}\n`;
-
-  if (linesMensual) text += `\n*─── SERVICIOS MENSUALES ───*${linesMensual}`;
-  if (linesUnico)   text += `\n*─── SERVICIOS ÚNICOS ───*${linesUnico}`;
-  if (linesEquip)   text += `\n*─── EQUIPOS ───*${linesEquip}\n`;
-
-  text += `\n━━━━━━━━━━━━━━━━━━━`;
-  if (descPct > 0) text += `\n🏷️ Descuento aplicado: ${descPct}%`;
-  const _waIva = getIncludeIva();
-  if (totalMensual > 0) {
-    text += `\n💰 *MENSUAL: ${fmt(totalMensual)} MXN* (sin IVA)`;
-    if (_waIva) text += `\n💼 *Con IVA (16%): ${fmt(Math.round(totalMensual * 1.16))} MXN*`;
+  const lines = [];
+  if (q.total_mensual > 0) {
+    lines.push(`Mensual: ${fmt(q.total_mensual)} MXN (sin IVA)`);
+    if (incIva) lines.push(`Con IVA 16%: ${fmt(Math.round(q.total_mensual * 1.16))} MXN`);
   }
-  if (totalUnico > 0) {
-    text += `\n💰 *ÚNICO: ${fmt(totalUnico)} MXN* (sin IVA)`;
-    if (_waIva) text += `\n💼 *Con IVA (16%): ${fmt(Math.round(totalUnico * 1.16))} MXN*`;
+  if (q.total_unico > 0) {
+    lines.push(`Único: ${fmt(q.total_unico)} MXN (sin IVA)`);
+    if (incIva) lines.push(`Con IVA 16%: ${fmt(Math.round(q.total_unico * 1.16))} MXN`);
   }
-  text += `\n━━━━━━━━━━━━━━━━━━━`;
-  if (condPago) text += `\n💳 Condiciones de pago: ${condPago}`;
-  if (notas)    text += `\n\n📝 ${notas}`;
-  text += `\n\n📅 Válida hasta: ${vigStr}`;
-  text += `\n\n📞 Mirmibug IT Solutions\n✉️ contacto@mirmibug.com\n🌐 mirmibug.com`;
+  return { q, vigStr, totals: lines };
+}
 
-  window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+// ─────────────────────────────────────────
+// EXPORT: WHATSAPP
+// ─────────────────────────────────────────
+async function exportWhatsApp() {
+  if (!assertAny()) return;
+
+  // La ventana se abre ANTES del await: si se abriera después, el navegador
+  // ya no lo trata como gesto del usuario y el popup queda bloqueado.
+  const win = window.open('', '_blank');
+
+  let saved;
+  try {
+    saved = await persistQuote();
+  } catch {
+    saved = null;
+  }
+
+  if (!saved) {
+    if (win) win.close();
+    showToast('No se pudo guardar la propuesta', 'error');
+    return;
+  }
+
+  const { q, vigStr, totals } = quoteHeadline();
+  const descLine = q.descuento_pct > 0 ? `\n🏷️ Descuento aplicado: ${q.descuento_pct}%` : '';
+  const condLine = q.condiciones_pago ? `\n💳 ${q.condiciones_pago}` : '';
+
+  const text =
+    `🔧 *Propuesta Mirmibug IT Solutions*\n` +
+    `🏢 ${q.empresa || '—'}\n` +
+    `📋 Folio: ${saved.folio}\n\n` +
+    totals.map(t => `💰 ${t}`).join('\n') +
+    descLine + condLine +
+    `\n\n📄 Ver propuesta completa:\n${saved.url}\n\n` +
+    `📅 Válida hasta: ${vigStr}\n\n` +
+    `📞 Mirmibug IT Solutions\n✉️ contacto@mirmibug.com`;
+
+  const waUrl = 'https://wa.me/?text=' + encodeURIComponent(text);
+  if (win) win.location.href = waUrl;
+  else     window.open(waUrl, '_blank');
+
+  renderShareResult(saved);
+  updateSummary();
 }
 
 // ─────────────────────────────────────────
 // EXPORT: GUARDAR Y COMPARTIR
 // ─────────────────────────────────────────
+function renderShareResult(saved) {
+  const resultEl = document.getElementById('shareResult');
+  resultEl.style.display = 'block';
+  resultEl.innerHTML = `
+    ${saved.folio ? `<div class="cv-share-folio">// FOLIO: ${saved.folio}</div>` : ''}
+    <div class="cv-share-url">
+      <input type="text" id="shareUrl" value="${saved.url}" readonly />
+      <button type="button" onclick="copyShareUrl()">COPIAR</button>
+    </div>
+    <span class="cv-share-hint">// link válido ${val('vigenciaDias') || 30} días</span>`;
+}
+
 async function saveAndShare() {
   if (!assertAny()) return;
 
@@ -882,30 +940,18 @@ async function saveAndShare() {
   resultEl.textContent   = '// guardando propuesta...';
 
   try {
-    const res  = await fetch('/api/save-quote.php', {
-      method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify(buildQuoteData())
-    });
-    const data = await res.json();
-
-    if (data.ok) {
-      if (data.folio) currentFolio = data.folio;
-      const url = `${location.origin}/propuesta.php?token=${data.token}`;
-      const folioHtml = data.folio ? `<div class="cv-share-folio">// FOLIO: ${data.folio}</div>` : '';
-      resultEl.innerHTML = `
-        ${folioHtml}
-        <div class="cv-share-url">
-          <input type="text" id="shareUrl" value="${url}" readonly />
-          <button type="button" onclick="copyShareUrl()">COPIAR</button>
-        </div>
-        <span class="cv-share-hint">// link válido ${val('vigenciaDias') || 30} días</span>`;
-      updateSummary();
-    } else {
+    const saved = await persistQuote();
+    if (!saved) {
       resultEl.textContent = '// error al guardar';
+      showToast('No se pudo guardar la propuesta', 'error');
+      return;
     }
+    renderShareResult(saved);
+    showToast('Link listo para compartir', 'ok');
+    updateSummary();
   } catch {
     resultEl.textContent = '// sin conexión al servidor';
+    showToast('Sin conexión al servidor', 'error');
   }
 }
 
@@ -922,7 +968,7 @@ function copyShareUrl() {
 // ─────────────────────────────────────────
 // EXPORT: EMAIL
 // ─────────────────────────────────────────
-function sendEmail() {
+async function sendEmail() {
   if (!assertAny()) return;
 
   const emailCliente = val('emailCliente');
@@ -932,18 +978,27 @@ function sendEmail() {
     return;
   }
 
+  // Se guarda antes de enviar para poder incluir el link en el correo.
+  let saved = null;
+  try {
+    saved = await persistQuote();
+  } catch { /* sin link: el correo igual sale con el desglose */ }
+
   const q           = buildQuoteData();
   const summary     = q.items.map(i => `${i.name} (${i.mode}): ${fmt(i.total)}`).join('\n');
   const equipSum    = q.equipment.map(e => `${e.name} ×${e.qty}: ${fmt(e.lineTotal)}`).join('\n');
   const folioNote   = currentFolio ? `\nFolio: ${currentFolio}` : '';
   const descNote    = q.descuento_pct > 0 ? `\nDescuento aplicado: ${q.descuento_pct}%` : '';
   const condNote    = q.condiciones_pago ? `\nCondiciones de pago: ${q.condiciones_pago}` : '';
+  const linkNote    = saved ? `\n\nVer la propuesta completa:\n${saved.url}` : '';
 
   let body = `Propuesta IT Mirmibug:${folioNote}\n\n${summary}`;
   if (equipSum) body += `\n\nEquipos:\n${equipSum}`;
   if (q.total_mensual > 0) body += `\n\nTOTAL MENSUAL: ${fmt(q.total_mensual)} MXN (sin IVA) — Con IVA: ${fmt(Math.round(q.total_mensual * 1.16))} MXN`;
   if (q.total_unico   > 0) body += `\nTOTAL ÚNICO: ${fmt(q.total_unico)} MXN (sin IVA) — Con IVA: ${fmt(Math.round(q.total_unico * 1.16))} MXN`;
-  body += descNote + condNote;
+  body += descNote + condNote + linkNote;
+
+  if (saved) renderShareResult(saved);
 
   const fd = new FormData();
   fd.append('nombre',         q.contacto || 'Prospecto');
@@ -1089,20 +1144,13 @@ async function loadSharedQuote(token) {
 async function triggerPrint() {
   if (!assertAny()) return;
 
-  // Auto-save para obtener folio antes de imprimir
+  // Auto-save para obtener folio antes de imprimir. Pasa por persistQuote()
+  // para heredar la autenticación y la reutilización de folio.
   if (!currentFolio && !IS_LOCALHOST) {
     showToast('// generando folio...', 'ok');
     try {
-      const res = await fetch('/api/save-quote.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildQuoteData())
-      });
-      const data = await res.json();
-      if (data.ok && data.folio) {
-        currentFolio = data.folio;
-        updateSummary();
-      }
+      const saved = await persistQuote();
+      if (saved) updateSummary();
     } catch { /* continúa sin folio */ }
   }
 
@@ -1162,10 +1210,10 @@ function downloadPdf() {
     '<!DOCTYPE html><html lang="es"><head>',
     '<meta charset="UTF-8">',
     '<title>' + docTitle + '</title>',
-    '<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;900&display=swap" rel="stylesheet">',
+    '<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">',
     '<style>',
     '*{box-sizing:border-box;margin:0;padding:0}',
-    'body{font-family:Inter,Arial,sans-serif;background:#fff;color:#111;',
+    'body{font-family:\'DM Sans\',Arial,sans-serif;background:#fff;color:#111;',
     '-webkit-print-color-adjust:exact;print-color-adjust:exact}',
     '@page{size:A4;margin:8mm}',
     '@media print{.no-print{display:none!important}}',
@@ -1257,7 +1305,7 @@ function buildPrintView() {
     const cat  = EQUIP_CATALOG.find(c => c.id === eq.catalogId);
     const icon = cat ? cat.icon : '📦';
     equipRows += `<tr>
-      ${tdCell(`<b>${icon} ${eq.name || 'Equipo'}</b>`)}
+      ${tdCell(`<b>${icon} ${escapeHtml(eq.name || 'Equipo')}</b>`)}
       ${tdCell('<span style="color:#666;font-size:10px">Hardware / Equipamiento</span>')}
       ${tdCell('—', 'right')}
       ${tdCell(String(eq.qty), 'center')}
@@ -1322,7 +1370,7 @@ function buildPrintView() {
     paymentHtml = `
       <div style="background:#f0fdf4;border:1px solid #c6f6d5;border-radius:6px;padding:12px 16px;margin-bottom:16px">
         <div style="font-size:10px;font-weight:800;color:#38d84e;letter-spacing:2px;margin-bottom:8px;text-transform:uppercase">Condiciones de Pago</div>
-        ${condPago   ? `<div style="font-size:12px;margin-bottom:4px"><b>Forma:</b> ${condPago}</div>` : ''}
+        ${condPago   ? `<div style="font-size:12px;margin-bottom:4px"><b>Forma:</b> ${escapeHtml(condPago)}</div>` : ''}
         ${clabe      ? `<div style="font-size:12px;margin-bottom:2px"><b>CLABE:</b> ${clabe}</div>` : ''}
         ${bank       ? `<div style="font-size:12px;margin-bottom:2px"><b>Banco:</b> ${bank}</div>` : ''}
         ${bankTitular ? `<div style="font-size:12px"><b>Titular:</b> ${bankTitular}</div>` : ''}
@@ -1331,7 +1379,7 @@ function buildPrintView() {
 
   // ── Notas ──
   const notasHtml = q.notas
-    ? `<div style="padding:10px 14px;border:1px solid #ddd;border-radius:6px;font-size:11px;color:#444;margin-bottom:16px"><b>Notas y condiciones especiales:</b><br>${q.notas}</div>`
+    ? `<div style="padding:10px 14px;border:1px solid #ddd;border-radius:6px;font-size:11px;color:#444;margin-bottom:16px"><b>Notas y condiciones especiales:</b><br>${escapeHtml(q.notas)}</div>`
     : '';
 
   // ── RFC y datos empresa ──
@@ -1343,7 +1391,7 @@ function buildPrintView() {
   const logoPath = window.location.origin + '/img/mirmibug-logo-green_sfondo.png';
 
   document.getElementById('printView').innerHTML = `
-    <div style="max-width:820px;margin:0 auto;font-family:Inter,Arial,sans-serif;color:#111;padding:28px 32px;font-size:12px">
+    <div style="max-width:820px;margin:0 auto;font-family:'DM Sans',Arial,sans-serif;color:#111;padding:28px 32px;font-size:12px">
 
       <!-- HEADER EMPRESA -->
       <div style="display:flex;justify-content:space-between;align-items:flex-start;padding-bottom:16px;margin-bottom:20px;border-bottom:3px solid #38d84e">
@@ -1369,10 +1417,10 @@ function buildPrintView() {
       <div style="background:#f9f9f9;padding:12px 16px;border-radius:6px;margin-bottom:20px;display:flex;justify-content:space-between;align-items:flex-start;gap:16px">
         <div>
           <div style="font-size:10px;font-weight:800;color:#38d84e;letter-spacing:2px;margin-bottom:6px;text-transform:uppercase">Para</div>
-          ${q.empresa  ? `<div style="font-size:14px;font-weight:700">${q.empresa}</div>` : ''}
-          ${q.rfc_cliente ? `<div style="font-size:11px;color:#555">RFC: ${q.rfc_cliente}</div>` : ''}
-          ${q.contacto ? `<div style="font-size:11px;color:#555;margin-top:2px">Attn: ${q.contacto}</div>` : ''}
-          ${q.email    ? `<div style="font-size:11px;color:#555">${q.email}</div>` : ''}
+          ${q.empresa  ? `<div style="font-size:14px;font-weight:700">${escapeHtml(q.empresa)}</div>` : ''}
+          ${q.rfc_cliente ? `<div style="font-size:11px;color:#555">RFC: ${escapeHtml(q.rfc_cliente)}</div>` : ''}
+          ${q.contacto ? `<div style="font-size:11px;color:#555;margin-top:2px">Attn: ${escapeHtml(q.contacto)}</div>` : ''}
+          ${q.email    ? `<div style="font-size:11px;color:#555">${escapeHtml(q.email)}</div>` : ''}
         </div>
         <div style="text-align:right;font-size:11px;color:#555">
           <div style="font-size:10px;font-weight:800;color:#38d84e;letter-spacing:2px;margin-bottom:6px;text-transform:uppercase">Servicios IT Administrados</div>
@@ -1397,13 +1445,13 @@ function buildPrintView() {
           <div style="border-top:1px solid #999;margin-bottom:8px;padding-top:10px;margin-top:40px"></div>
           <div style="font-size:11px;font-weight:700">Autorizado por</div>
           <div style="font-size:10px;color:#666">Mirmibug IT Solutions</div>
-          ${user ? `<div style="font-size:10px;color:#888">${user.name}</div>` : ''}
+          ${user ? `<div style="font-size:10px;color:#888">${escapeHtml(user.name)}</div>` : ''}
         </div>
         <div style="flex:1;text-align:center">
           <div style="border-top:1px solid #999;margin-bottom:8px;padding-top:10px;margin-top:40px"></div>
           <div style="font-size:11px;font-weight:700">Acepto y apruebo</div>
-          <div style="font-size:10px;color:#666">${q.empresa || 'Cliente'}</div>
-          ${q.contacto ? `<div style="font-size:10px;color:#888">${q.contacto}</div>` : ''}
+          <div style="font-size:10px;color:#666">${escapeHtml(q.empresa || 'Cliente')}</div>
+          ${q.contacto ? `<div style="font-size:10px;color:#888">${escapeHtml(q.contacto)}</div>` : ''}
         </div>
       </div>
 
@@ -1489,18 +1537,19 @@ function renderHistorial(quotes) {
     return `
       <div class="historial-row ${expired ? 'hist-expired' : ''}">
         <div class="hist-main">
-          <div class="hist-empresa">${q.cliente_empresa || '(sin nombre)'}</div>
+          <div class="hist-empresa">${escapeHtml(q.cliente_empresa || '(sin nombre)')}</div>
           <div class="hist-meta">
-            ${q.folio ? `<span class="hist-folio">${q.folio}</span>` : ''}
+            ${q.folio ? `<span class="hist-folio">${escapeHtml(q.folio)}</span>` : ''}
             <span>${fecha}</span>
-            ${q.vendedor ? `<span>· ${q.vendedor}</span>` : ''}
+            ${q.vendedor ? `<span>· ${escapeHtml(q.vendedor)}</span>` : ''}
             ${expired    ? '<span class="hist-exp-tag">EXPIRADA</span>' : ''}
           </div>
           <div class="hist-totales">${totales}</div>
         </div>
         <div class="hist-actions">
           <button class="admin-action-btn" title="Abrir propuesta" onclick="openSharedQuote('${q.token}')">🔗</button>
-          <button class="admin-action-btn" title="Duplicar cotización" onclick="duplicateQuote('${q.token}')">⧉ USAR</button>
+          <button class="admin-action-btn" title="Editar (mismo folio y enlace)" onclick="editQuote('${q.token}')">✎ EDITAR</button>
+          <button class="admin-action-btn" title="Duplicar como nueva" onclick="duplicateQuote('${q.token}')">⧉ USAR</button>
         </div>
       </div>`;
   }).join('');
@@ -1510,6 +1559,52 @@ function openSharedQuote(token) {
   window.open(`/propuesta.php?token=${token}`, '_blank');
 }
 
+// Vuelca los datos de una cotización cargada en el formulario. No decide si es
+// duplicado o edición: eso lo hace quien la llama (currentEditToken).
+function applyQuoteToForm(q) {
+  activeModules.forEach(id => deactivateModule(id));
+  equipmentItems = [];
+  renderEquipRows();
+
+  if (q.empresa)          document.getElementById('empresa').value      = q.empresa;
+  if (q.contacto)         document.getElementById('contacto').value     = q.contacto;
+  if (q.email)            document.getElementById('emailCliente').value = q.email;
+  if (q.rfc_cliente)      document.getElementById('rfcCliente').value   = q.rfc_cliente;
+  if (q.notas)            document.getElementById('notas').value        = q.notas;
+  if (q.condiciones_pago) document.getElementById('condPago').value     = q.condiciones_pago;
+  if (q.vigencia_dias)    document.getElementById('vigenciaDias').value = q.vigencia_dias;
+  if (q.descuento_pct)    document.getElementById('descuentoPct').value = q.descuento_pct;
+
+  if (q.items) {
+    q.items.forEach(item => {
+      if (!activeModules.has(item.id)) activateModule(item.id);
+      const mode = item.mode || 'mensual';
+      setMode(item.id, mode);
+      if (mode === 'mensual') {
+        const inp = document.getElementById('qty_' + item.id);
+        if (inp) inp.value = item.qty;
+      } else if (mode === 'hora') {
+        const hrsInp  = document.getElementById('hrs_'  + item.id);
+        const rateInp = document.getElementById('rate_' + item.id);
+        if (hrsInp)  hrsInp.value  = item.hours;
+        if (rateInp) rateInp.value = item.hourlyRate;
+      } else if (mode === 'proyecto') {
+        const projInp = document.getElementById('proj_' + item.id);
+        if (projInp) projInp.value = item.total;
+      }
+    });
+  }
+  if (q.equipment && Array.isArray(q.equipment)) {
+    q.equipment.forEach(eq => {
+      const uid = ++equipUidCounter;
+      equipmentItems.push({ uid, catalogId: eq.catalogId || 'otro', name: eq.name || '', qty: eq.qty || 1, unitPrice: eq.unitPrice || 0 });
+    });
+    renderEquipRows();
+  }
+  updateSummary();
+}
+
+// Duplicar: carga los datos como cotización NUEVA (nuevo folio al guardar).
 async function duplicateQuote(token) {
   try {
     const res  = await fetch(`/api/get-quote.php?token=${encodeURIComponent(token)}`);
@@ -1517,53 +1612,63 @@ async function duplicateQuote(token) {
     if (!data.ok) { alert('No se pudo cargar la cotización'); return; }
 
     closeHistorialModal();
+    exitEditMode();               // por si veníamos editando otra
+    currentFolio = null;
+    _lastSaved   = null;
+    document.getElementById('shareResult').style.display = 'none';
+    applyQuoteToForm(data.quote);
+    showToast('// Cotización duplicada — se guardará como nueva', 'ok');
+  } catch { alert('Error de conexión'); }
+}
 
-    // Limpiar estado actual
+// Editar: carga los datos y apunta al MISMO folio/enlace; guardar lo actualiza.
+async function editQuote(token) {
+  try {
+    const res  = await fetch(`/api/get-quote.php?token=${encodeURIComponent(token)}`);
+    const data = await res.json();
+    if (!data.ok) { alert('No se pudo cargar la cotización'); return; }
+
+    closeHistorialModal();
+    const q = data.quote;
+    currentEditToken = token;
+    currentFolio     = q.folio || null;
+    _lastSaved       = null;
+    document.getElementById('shareResult').style.display = 'none';
+    applyQuoteToForm(q);
+    showEditBanner(q.folio);
+  } catch { alert('Error de conexión'); }
+}
+
+function showEditBanner(folio) {
+  const el = document.getElementById('editBanner');
+  if (!el) return;
+  el.innerHTML =
+    `<span class="cv-edit-banner-text">✎ Editando ${escapeHtml(folio || 'propuesta')} — los cambios actualizan el mismo enlace</span>` +
+    `<button type="button" class="cv-edit-banner-exit" onclick="exitEditMode(true)">✕ Nueva cotización</button>`;
+  el.style.display = 'flex';
+  document.getElementById('app').classList.add('app--editing');
+}
+
+// Salir de edición. Con reset=true limpia el formulario para empezar de cero.
+function exitEditMode(reset = false) {
+  currentEditToken = null;
+  const el = document.getElementById('editBanner');
+  if (el) el.style.display = 'none';
+  document.getElementById('app').classList.remove('app--editing');
+  if (reset) {
     activeModules.forEach(id => deactivateModule(id));
     equipmentItems = [];
     renderEquipRows();
+    ['empresa','contacto','emailCliente','rfcCliente','notas','condPago'].forEach(id => {
+      const f = document.getElementById(id); if (f) f.value = '';
+    });
+    document.getElementById('descuentoPct').value = '0';
     currentFolio = null;
+    _lastSaved   = null;
     document.getElementById('shareResult').style.display = 'none';
-
-    // Cargar datos (reusar loadSharedQuote sin folio)
-    const q = data.quote;
-    if (q.empresa)          document.getElementById('empresa').value      = q.empresa;
-    if (q.contacto)         document.getElementById('contacto').value     = q.contacto;
-    if (q.email)            document.getElementById('emailCliente').value = q.email;
-    if (q.rfc_cliente)      document.getElementById('rfcCliente').value   = q.rfc_cliente;
-    if (q.notas)            document.getElementById('notas').value        = q.notas;
-    if (q.condiciones_pago) document.getElementById('condPago').value     = q.condiciones_pago;
-    if (q.vigencia_dias)    document.getElementById('vigenciaDias').value = q.vigencia_dias;
-    if (q.descuento_pct)    document.getElementById('descuentoPct').value = q.descuento_pct;
-
-    if (q.items) {
-      q.items.forEach(item => {
-        if (!activeModules.has(item.id)) activateModule(item.id);
-        const mode = item.mode || 'mensual';
-        setMode(item.id, mode);
-        if (mode === 'mensual') {
-          const inp = document.getElementById('qty_' + item.id);
-          if (inp) inp.value = item.qty;
-        } else if (mode === 'hora') {
-          const hrsInp  = document.getElementById('hrs_'  + item.id);
-          const rateInp = document.getElementById('rate_' + item.id);
-          if (hrsInp)  hrsInp.value  = item.hours;
-          if (rateInp) rateInp.value = item.hourlyRate;
-        } else if (mode === 'proyecto') {
-          const projInp = document.getElementById('proj_' + item.id);
-          if (projInp) projInp.value = item.total;
-        }
-      });
-    }
-    if (q.equipment && Array.isArray(q.equipment)) {
-      q.equipment.forEach(eq => {
-        const uid = ++equipUidCounter;
-        equipmentItems.push({ uid, catalogId: eq.catalogId || 'otro', name: eq.name || '', qty: eq.qty || 1, unitPrice: eq.unitPrice || 0 });
-      });
-      renderEquipRows();
-    }
     updateSummary();
-  } catch { alert('Error de conexión'); }
+    showToast('// Nueva cotización', 'ok');
+  }
 }
 
 // ─────────────────────────────────────────
@@ -1616,9 +1721,10 @@ function saveCurrentTemplate() {
   showToast(`// Plantilla "${snapshot.name}" guardada`, 'ok');
 }
 
-function applyTemplate(name) {
-  const tpl = getTemplates().find(t => t.name === name);
+function applyTemplate(index) {
+  const tpl = getTemplates()[index];
   if (!tpl) return;
+  const name = tpl.name;
 
   // Desactivar módulos actuales
   [...activeModules].forEach(id => deactivateModule(id));
@@ -1645,11 +1751,14 @@ function applyTemplate(name) {
   showToast(`// Plantilla "${name}" aplicada`, 'ok');
 }
 
-function deleteTemplate(name) {
-  const list = getTemplates().filter(t => t.name !== name);
+function deleteTemplate(index) {
+  const list = getTemplates();
+  const removed = list[index];
+  if (!removed) return;
+  list.splice(index, 1);
   saveTemplates(list);
   renderTemplatesBar();
-  showToast(`// Plantilla "${name}" eliminada`, 'warn');
+  showToast(`// Plantilla "${removed.name}" eliminada`, 'warn');
 }
 
 function renderTemplatesBar() {
@@ -1661,10 +1770,12 @@ function renderTemplatesBar() {
   bar.style.display = list.length > 0 ? 'flex' : 'none';
   if (list.length === 0) return;
 
-  chips.innerHTML = list.map(tpl => `
+  // Se pasa el índice (entero), nunca el nombre, para no interpolar texto de
+  // usuario dentro del onclick; el nombre solo se muestra, ya escapado.
+  chips.innerHTML = list.map((tpl, i) => `
     <span class="cv-tpl-chip">
-      <button class="cv-tpl-apply" onclick="applyTemplate('${tpl.name.replace(/'/g, "\\'")}')" title="Aplicar plantilla">${tpl.name}</button>
-      <button class="cv-tpl-del" onclick="deleteTemplate('${tpl.name.replace(/'/g, "\\'")}')" title="Eliminar">✕</button>
+      <button class="cv-tpl-apply" onclick="applyTemplate(${i})" title="Aplicar plantilla">${escapeHtml(tpl.name)}</button>
+      <button class="cv-tpl-del" onclick="deleteTemplate(${i})" title="Eliminar">✕</button>
     </span>`).join('');
 }
 
@@ -1711,19 +1822,7 @@ async function loadVendors() {
   list.innerHTML = '<div class="admin-loading">Cargando...</div>';
 
   if (IS_LOCALHOST) {
-    const currentUser = getCurrentUser();
-    list.innerHTML = LOCAL_DEV_USERS.map(v => {
-      const roleTag = v.role === 'admin' ? '<span class="admin-role-tag">ADMIN</span>' : '';
-      return `<div class="admin-row">
-        <div class="admin-row-info">
-          <span class="admin-row-id">${v.id}</span>
-          <span class="admin-row-name">${v.name}</span>
-          ${roleTag}
-          <span class="admin-status-active">ACTIVO</span>
-        </div>
-        <div class="admin-row-actions"><span style="color:var(--accent);font-size:.7rem;opacity:.6">modo local</span></div>
-      </div>`;
-    }).join('') + '<div class="admin-empty" style="margin-top:8px">Gestión completa solo en mirmibug.com</div>';
+    list.innerHTML = '<div class="admin-empty">Gestión de vendedores solo disponible en mirmibug.com</div>';
     return;
   }
 
@@ -1733,21 +1832,25 @@ async function loadVendors() {
     if (data.vendors.length === 0) { list.innerHTML = '<div class="admin-empty">No hay vendedores</div>'; return; }
 
     const currentUser = getCurrentUser();
+    // Caché por id: los handlers reciben solo el vendor_id (formato V\d{3},
+    // seguro en un onclick) y buscan el nombre acá, sin interpolarlo en JS.
+    _allVendors = data.vendors;
     list.innerHTML = data.vendors.map(v => {
       const isSelf      = v.vendor_id === currentUser?.id;
       const statusClass = v.active == 1 ? 'admin-status-active' : 'admin-status-inactive';
       const roleTag     = v.role === 'admin' ? '<span class="admin-role-tag">ADMIN</span>' : '';
+      const vid         = encodeURIComponent(v.vendor_id);
       return `<div class="admin-row ${v.active == 1 ? '' : 'admin-row-inactive'}">
         <div class="admin-row-info">
-          <span class="admin-row-id">${v.vendor_id}</span>
-          <span class="admin-row-name">${v.name}</span>
+          <span class="admin-row-id">${escapeHtml(v.vendor_id)}</span>
+          <span class="admin-row-name">${escapeHtml(v.name)}</span>
           ${roleTag}
           <span class="${statusClass}">${v.active == 1 ? 'ACTIVO' : 'INACTIVO'}</span>
         </div>
         <div class="admin-row-actions">
-          <button onclick="promptChangePin('${v.vendor_id}','${v.name}')" class="admin-action-btn" title="Cambiar PIN">🔑</button>
-          ${!isSelf ? `<button onclick="toggleVendor('${v.vendor_id}')" class="admin-action-btn" title="${v.active == 1 ? 'Desactivar' : 'Activar'}">${v.active == 1 ? '⏸' : '▶'}</button>` : ''}
-          ${!isSelf ? `<button onclick="deleteVendor('${v.vendor_id}','${v.name}')" class="admin-action-btn admin-action-danger" title="Eliminar">🗑</button>` : ''}
+          <button onclick="promptChangePin('${vid}')" class="admin-action-btn" title="Cambiar PIN">🔑</button>
+          ${!isSelf ? `<button onclick="toggleVendor('${vid}')" class="admin-action-btn" title="${v.active == 1 ? 'Desactivar' : 'Activar'}">${v.active == 1 ? '⏸' : '▶'}</button>` : ''}
+          ${!isSelf ? `<button onclick="deleteVendor('${vid}')" class="admin-action-btn admin-action-danger" title="Eliminar">🗑</button>` : ''}
         </div>
       </div>`;
     }).join('');
@@ -1764,7 +1867,7 @@ async function createVendor() {
   const pinInput  = document.getElementById('newVendorPin');
   const name = nameInput.value.trim(), pin = pinInput.value.trim();
   if (!name || !pin) { alert('Nombre y PIN son requeridos'); return; }
-  if (pin.length < 4) { alert('El PIN debe tener al menos 4 caracteres'); return; }
+  if (pin.length < 6) { alert('El PIN debe tener al menos 6 caracteres'); return; }
   try {
     const data = await adminFetch('create', 'POST', { name, pin });
     if (data.ok) { nameInput.value = ''; pinInput.value = ''; loadVendors(); }
@@ -1772,10 +1875,16 @@ async function createVendor() {
   } catch (e) { alert(e.message === 'SESSION_EXPIRED' ? 'Sesión expirada' : 'Error de conexión'); }
 }
 
-function promptChangePin(vendorId, vendorName) {
+function vendorNameById(vendorId) {
+  const v = _allVendors.find(x => x.vendor_id === vendorId);
+  return v ? v.name : vendorId;
+}
+
+function promptChangePin(vendorId) {
   if (IS_LOCALHOST) { alert('Gestión solo disponible en mirmibug.com'); return; }
-  const newPin = prompt(`Nuevo PIN para ${vendorName} (${vendorId}):\n(mínimo 4 caracteres)`);
-  if (!newPin || newPin.trim().length < 4) { if (newPin !== null) alert('PIN debe tener al menos 4 caracteres'); return; }
+  const vendorName = vendorNameById(vendorId);
+  const newPin = prompt(`Nuevo PIN para ${vendorName} (${vendorId}):\n(mínimo 6 caracteres)`);
+  if (!newPin || newPin.trim().length < 6) { if (newPin !== null) alert('PIN debe tener al menos 6 caracteres'); return; }
   changePin(vendorId, newPin.trim());
 }
 
@@ -1795,7 +1904,8 @@ async function toggleVendor(vendorId) {
   } catch (e) { alert(e.message === 'SESSION_EXPIRED' ? 'Sesión expirada' : 'Error de conexión'); }
 }
 
-async function deleteVendor(vendorId, vendorName) {
+async function deleteVendor(vendorId) {
+  const vendorName = vendorNameById(vendorId);
   if (!confirm(`¿Eliminar a ${vendorName} (${vendorId})?\nEsta acción no se puede deshacer.`)) return;
   try {
     const data = await adminFetch('delete', 'POST', { vendor_id: vendorId });
@@ -1812,7 +1922,10 @@ async function loadPricesTab() {
 
   let overrides = { services: {}, equip: {} };
   try {
-    const res  = await fetch('api/company-config.php?action=get_prices');
+    const token = getVendorToken() || getAdminToken();
+    const res  = await fetch('api/company-config.php?action=get_prices', {
+      headers: token ? { 'X-Vendor-Token': token } : {}
+    });
     const data = await res.json();
     if (data.ok && data.prices) overrides = data.prices;
   } catch {}

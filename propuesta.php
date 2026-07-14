@@ -6,8 +6,7 @@ $token = trim((string)($_GET['token'] ?? ''));
 // Validar token: exactamente 16 hex
 if (strlen($token) !== 16 || !ctype_xdigit($token)) {
     http_response_code(404);
-    include __DIR__ . '/404.html' ?: die('Propuesta no encontrada.');
-    exit;
+    die(renderError('Propuesta no encontrada'));
 }
 
 require_once __DIR__ . '/api/config.php';
@@ -17,7 +16,7 @@ try {
     $pdo = new PDO($dsn, DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 
     $stmt = $pdo->prepare("
-        SELECT quote_json, folio, vendedor_id, expires_at
+        SELECT quote_json, folio, vendedor_id, created_at, expires_at
         FROM sales_quotes
         WHERE token = ? AND (expires_at IS NULL OR expires_at > NOW())
     ");
@@ -34,6 +33,8 @@ try {
 
     $q['folio']       = $row['folio'] ?? null;
     $q['vendedor_id'] = $row['vendedor_id'] ?? null;
+    $q['created_at']  = $row['created_at'] ?? null;
+    $q['expires_at']  = $row['expires_at'] ?? null;
 
 } catch (Throwable $e) {
     http_response_code(500);
@@ -50,26 +51,44 @@ function renderError(string $msg): string {
 }
 
 function fmt(float $n): string {
-    return '$' . number_format((int)$n, 0, '.', ',');
+    return '$' . number_format(round($n), 0, '.', ',');
 }
 
-$empresa   = htmlspecialchars($q['empresa']          ?? '');
-$contacto  = htmlspecialchars($q['contacto']          ?? '');
-$email     = htmlspecialchars($q['email']             ?? '');
-$rfc_cli   = htmlspecialchars($q['rfc_cliente']       ?? '');
-$vendedor  = htmlspecialchars($q['vendedor']          ?? '');
-$notas     = htmlspecialchars($q['notas']             ?? '');
-$condPago  = htmlspecialchars($q['condiciones_pago']  ?? '');
-$folio     = htmlspecialchars($q['folio']             ?? '');
+// Todo lo que venga de quote_json se escapa acá, una sola vez, y se
+// renderiza crudo más abajo. Los valores numéricos van casteados, nunca por acá.
+function esc($v): string {
+    return htmlspecialchars((string)($v ?? ''), ENT_QUOTES, 'UTF-8');
+}
+
+$empresa   = esc($q['empresa']          ?? '');
+$contacto  = esc($q['contacto']         ?? '');
+$email     = esc($q['email']            ?? '');
+$rfc_cli   = esc($q['rfc_cliente']      ?? '');
+$vendedor  = esc($q['vendedor']         ?? '');
+$notas     = esc($q['notas']            ?? '');
+$condPago  = esc($q['condiciones_pago'] ?? '');
+$folio     = esc($q['folio']            ?? '');
 $descPct   = (float)($q['descuento_pct']  ?? 0);
 $totalMen  = (float)($q['total_mensual']  ?? 0);
 $totalUni  = (float)($q['total_unico']    ?? 0);
 $rawMen    = (float)($q['raw_mensual']    ?? $totalMen);
 $rawUni    = (float)($q['raw_unico']      ?? $totalUni);
 
-$vigDias = (int)($q['vigencia_dias'] ?? 30);
-$fecha   = date('d \d\e F \d\e Y');
-$vigDate = date('d \d\e F \d\e Y', strtotime("+{$vigDias} days"));
+// Fecha y vigencia salen de la DB, no de NOW(): si se recalcularan en cada
+// carga, una propuesta vieja se mostraría como recién emitida y su vigencia
+// se correría sola hasta que expires_at la cortara de golpe.
+function fechaEs(int $ts): string {
+    $meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+              'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    return date('d', $ts) . ' de ' . $meses[(int)date('n', $ts) - 1] . ' de ' . date('Y', $ts);
+}
+
+$vigDias   = (int)($q['vigencia_dias'] ?? 30);
+$createdTs = !empty($q['created_at']) ? strtotime((string)$q['created_at']) : time();
+$expiresTs = !empty($q['expires_at']) ? strtotime((string)$q['expires_at']) : null;
+
+$fecha   = fechaEs($createdTs ?: time());
+$vigDate = fechaEs($expiresTs ?: strtotime("+{$vigDias} days", $createdTs ?: time()));
 
 $items     = $q['items']     ?? [];
 $equipment = $q['equipment'] ?? [];
@@ -96,13 +115,13 @@ $unicoRows   = '';
 $equipRows   = '';
 
 foreach ($items as $item) {
-    $icon = htmlspecialchars($item['icon'] ?? '');
-    $name = htmlspecialchars($item['name'] ?? '');
+    $icon = esc($item['icon'] ?? '');
+    $name = esc($item['name'] ?? '');
     $mode = $item['mode'] ?? 'mensual';
 
     if ($mode === 'mensual') {
         $qty     = (int)($item['qty']     ?? 1);
-        $unit    = htmlspecialchars($item['varUnit'] ?? 'unidad');
+        $unit    = esc($item['varUnit'] ?? 'unidad');
         $plural  = $qty !== 1 ? 's' : '';
         $base    = (float)($item['base']    ?? 0);
         $varRate = (float)($item['varRate'] ?? 0);
@@ -116,7 +135,7 @@ foreach ($items as $item) {
             '</tr>';
     } else {
         $total   = (float)($item['total'] ?? 0);
-        $qtyCol  = $mode === 'hora' ? ($item['hours'] ?? 0) . ' hrs' : 'Proyecto';
+        $qtyCol  = $mode === 'hora' ? (int)($item['hours'] ?? 0) . ' hrs' : 'Proyecto';
         $unitCol = $mode === 'hora' ? fmt((float)($item['hourlyRate'] ?? 0)) . '/hr' : '—';
         $unicoRows .= '<tr>' .
             tdCell("<b>$icon $name</b>") .
@@ -129,7 +148,7 @@ foreach ($items as $item) {
 }
 
 foreach ($equipment as $eq) {
-    $eqName  = htmlspecialchars($eq['name'] ?? 'Equipo');
+    $eqName  = esc($eq['name'] ?? 'Equipo');
     $qty     = (int)($eq['qty']      ?? 1);
     $price   = (float)($eq['unitPrice'] ?? 0);
     $lineT   = (float)($eq['lineTotal'] ?? $qty * $price);
@@ -181,10 +200,12 @@ $logoUrl = 'https://mirmibug.com/img/mirmibug-logo-green_sfondo.png';
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title><?= $folio ? $folio . ' — ' : '' ?>Propuesta Mirmibug<?= $empresa ? ' · ' . $empresa : '' ?></title>
   <meta name="robots" content="noindex, nofollow" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;900&display=swap" rel="stylesheet" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: Inter, Arial, sans-serif; background: #f0f2f5; color: #111; font-size: 13px; min-height: 100vh; }
+    body { font-family: 'DM Sans', Arial, sans-serif; background: #f0f2f5; color: #111; font-size: 13px; min-height: 100vh; }
     .page { max-width: 900px; margin: 32px auto; background: #fff; border-radius: 8px; padding: 32px 36px; box-shadow: 0 2px 20px rgba(0,0,0,.08); }
     .badge { display: inline-block; background: #f0fdf4; color: #38d84e; border: 1px solid #c6f6d5; border-radius: 4px; padding: 3px 10px; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
     @media print {
@@ -250,7 +271,7 @@ $logoUrl = 'https://mirmibug.com/img/mirmibug-logo-green_sfondo.png';
   <!-- NOTAS -->
   <?php if ($notas): ?>
   <div style="padding:10px 14px;border:1px solid #ddd;border-radius:6px;font-size:11px;color:#444;margin-bottom:16px">
-    <b>Notas y condiciones especiales:</b><br><?= nl2br(htmlspecialchars($notas, ENT_QUOTES, 'UTF-8')) ?>
+    <b>Notas y condiciones especiales:</b><br><?= nl2br($notas) ?>
   </div>
   <?php endif; ?>
 
