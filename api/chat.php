@@ -144,10 +144,11 @@ $allMessages   = array_merge([['role' => 'system', 'content' => $system]], $mess
 $allMessages[] = ['role' => 'user', 'content' => $message];
 
 $payload = json_encode([
-    'model'       => 'llama-3.3-70b-versatile',
-    'messages'    => $allMessages,
-    'max_tokens'  => 300,
-    'temperature' => 0.7,
+    'model'            => 'openai/gpt-oss-120b',
+    'messages'         => $allMessages,
+    'max_tokens'       => 600,
+    'reasoning_effort' => 'low',
+    'temperature'      => 0.7,
 ]);
 
 $ch = curl_init('https://api.groq.com/openai/v1/chat/completions');
